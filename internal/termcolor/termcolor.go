@@ -104,15 +104,16 @@ type Conn struct {
 	lastWriteWasCR bool // tracks \r\n split across Write calls
 
 	// Read-goroutine-only state.
-	readBuf     []byte
-	outBuf      []byte
-	mode        mode
-	altScreen   bool
-	hasOSC133   bool
-	esc         escState
-	escBuf      []byte
-	lineBuf     []byte
-	lineEndedBS bool // true if lineBuf before \r ended with '\'
+	readBuf           []byte
+	outBuf            []byte
+	mode              mode
+	altScreen         bool
+	hasOSC133         bool
+	inBracketedPrompt bool // shell enabled ?2004h and has not yet emitted ?2004l
+	esc               escState
+	escBuf            []byte
+	lineBuf           []byte
+	lineEndedBS       bool // true if lineBuf before \r ended with '\'
 }
 
 // Wrap wraps rw with a Conn using cfg.
@@ -322,8 +323,8 @@ func (c *Conn) process(chunk []byte) {
 				c.lineEndedBS = false
 				if c.mode == modeCommand {
 					consumed := c.consumeCmdNewline()
-					if continues || consumed {
-						// Stay in command mode for continuation / pasted lines.
+					if c.inBracketedPrompt || continues || consumed {
+						// Stay in command mode for readline (?2004h) / continuation / pasted lines.
 						if enabled && cmdSGR != "" {
 							c.outBuf = append(c.outBuf, cmdSGR...)
 						}
@@ -378,7 +379,7 @@ func (c *Conn) process(chunk []byte) {
 			}
 			if b >= 0x40 && b <= 0x7e {
 				c.esc = escNormal
-				c.handleCSI(c.escBuf, enabled, activeSGR)
+				c.handleCSI(c.escBuf, enabled, cmdSGR, outSGR, activeSGR)
 			}
 
 		case escOSC:
@@ -415,7 +416,7 @@ func (c *Conn) process(chunk []byte) {
 	}
 }
 
-func (c *Conn) handleCSI(seq []byte, enabled bool, activeSGR func() string) {
+func (c *Conn) handleCSI(seq []byte, enabled bool, cmdSGR, outSGR string, activeSGR func() string) {
 	if len(seq) == 0 {
 		return
 	}
@@ -426,19 +427,43 @@ func (c *Conn) handleCSI(seq []byte, enabled bool, activeSGR func() string) {
 	case 'h':
 		if isAltScreenParam(params) {
 			c.altScreen = true
+			c.inBracketedPrompt = false
 			c.lineBuf = c.lineBuf[:0]
 			c.lineEndedBS = false
 			c.resetCmdNewlines()
 			if enabled {
 				c.outBuf = append(c.outBuf, sgrResetFg...)
 			}
+		} else if !c.altScreen && !c.hasOSC133 && hasPrivateModeParam(params, "2004") {
+			// Modern bash/zsh enable bracketed paste (?2004h) right after
+			// drawing the prompt and keep it active across multi-line pastes
+			// and redraws until the user presses Enter (?2004l).
+			c.inBracketedPrompt = true
+			c.mode = modeCommand
+			c.lineBuf = c.lineBuf[:0]
+			c.lineEndedBS = false
+			if enabled && cmdSGR != "" {
+				c.outBuf = append(c.outBuf, cmdSGR...)
+			}
 		}
 	case 'l':
 		if isAltScreenParam(params) {
 			c.altScreen = false
+			c.inBracketedPrompt = false
 			c.mode = modeNeutral
 			c.lineBuf = c.lineBuf[:0]
 			c.lineEndedBS = false
+		} else if !c.altScreen && !c.hasOSC133 && hasPrivateModeParam(params, "2004") {
+			// Readline disables bracketed paste (?2004l) right before running
+			// the submitted command and streaming its output.
+			c.inBracketedPrompt = false
+			c.mode = modeOutput
+			c.lineBuf = c.lineBuf[:0]
+			c.lineEndedBS = false
+			c.resetCmdNewlines()
+			if enabled && outSGR != "" {
+				c.outBuf = append(c.outBuf, outSGR...)
+			}
 		}
 	case 'm':
 		if !c.altScreen && enabled && sgrResetsForeground(params) {
@@ -489,6 +514,18 @@ func (c *Conn) handleOSC(osc []byte, enabled bool, cmdSGR, outSGR string) {
 			c.outBuf = append(c.outBuf, sgrResetFg...)
 		}
 	}
+}
+
+func hasPrivateModeParam(params, target string) bool {
+	if !strings.HasPrefix(params, "?") {
+		return false
+	}
+	for _, part := range strings.Split(params[1:], ";") {
+		if part == target {
+			return true
+		}
+	}
+	return false
 }
 
 func isAltScreenParam(params string) bool {

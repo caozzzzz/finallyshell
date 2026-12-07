@@ -256,3 +256,42 @@ func TestManualBackslashContinuation(t *testing.T) {
 		t.Errorf("backslash continuation not kept in command color: %q", got)
 	}
 }
+
+func TestBashBracketedPaste2004Redraw(t *testing.T) {
+	// Simulates Ubuntu bash 5.1+ readline:
+	// 1) prompt + ?2004h
+	// 2) multi-line paste echoed in reverse video (with blank lines from CRLF)
+	// 3) on Enter: bash redraws all lines un-highlighted, then emits ?2004l + \r\n + output
+	rw := &stubRW{
+		chunks: [][]byte{
+			[]byte("ubuntu@host:~$ \x1b[?2004h"),
+			[]byte("\x1b[7mecho 1 && \\\r\n\r\necho 2 && \\\r\n\r\necho 3\x1b[27m"),
+			[]byte("\r\x1b[0mecho 1 && \\\r\n\r\necho 2 && \\\r\n\r\necho 3\x1b[?2004l\r\n=== mem ===\r\nMem: 5.8Gi\r\nubuntu@host:~$ \x1b[?2004h"),
+		},
+	}
+	c := Wrap(rw, Config{Enabled: true, Command: "#f472b6", Output: "#e2e8f0"})
+	got := readAll(t, c)
+
+	cmdSGR := "\x1b[38;2;244;114;182m"
+	outSGR := "\x1b[38;2;226;232;240m"
+
+	// All 3 redrawn lines must stay in command color, never switching to output color before ?2004l.
+	idx2004l := strings.Index(got, "\x1b[?2004l")
+	if idx2004l < 0 {
+		t.Fatalf("missing ?2004l in %q", got)
+	}
+	beforeExec := got[:idx2004l]
+	afterExec := got[idx2004l:]
+
+	if strings.Contains(beforeExec, outSGR) {
+		t.Errorf("switched to output color prematurely before ?2004l: %q", beforeExec)
+	}
+	if !strings.Contains(beforeExec, "\x1b[0m"+cmdSGR+"echo 1") ||
+		!strings.Contains(beforeExec, cmdSGR+"echo 2") ||
+		!strings.Contains(beforeExec, cmdSGR+"echo 3") {
+		t.Errorf("redrawn multi-line command missing command color: %q", beforeExec)
+	}
+	if !strings.Contains(afterExec, "\x1b[?2004l"+outSGR+"\r\n=== mem ===") {
+		t.Errorf("output after ?2004l not colored in output color: %q", afterExec)
+	}
+}
