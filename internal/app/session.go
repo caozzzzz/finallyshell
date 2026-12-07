@@ -13,6 +13,7 @@ import (
 	"finallyshell/internal/monitor"
 	"finallyshell/internal/remotefs"
 	"finallyshell/internal/sshx"
+	"finallyshell/internal/termcolor"
 	"finallyshell/internal/termenc"
 	"finallyshell/locales"
 
@@ -322,20 +323,22 @@ type shellSpec struct {
 	exec  bool // the host allows exec channels: the monitor, the shell's follower
 	// colors are those the window shows now, which programs asking get
 	// until a view shows the terminal.
-	colors *terminal.Theme
+	colors   *terminal.Theme
+	cmdColor termcolor.Config
 }
 
 // shellSpec is the spec of h's shells as the settings have it now.
 func (a *App) shellSpec(h *config.Host) shellSpec {
 	bs, del := a.settings.HostBackspace(h), a.settings.HostDelete(h)
 	return shellSpec{
-		topts:  a.terminalOptions(h),
-		pty:    sshx.PTY{Term: h.TermTypeOrDefault(), Erase: eraseChar(bs)},
-		enc:    a.settings.HostEncoding(h),
-		bs:     bs,
-		del:    del,
-		exec:   execAllowed(h),
-		colors: a.termColors(),
+		topts:    a.terminalOptions(h),
+		pty:      sshx.PTY{Term: h.TermTypeOrDefault(), Erase: eraseChar(bs)},
+		enc:      a.settings.HostEncoding(h),
+		bs:       bs,
+		del:      del,
+		exec:     execAllowed(h),
+		colors:   a.termColors(),
+		cmdColor: a.termColorConfig(),
 	}
 }
 
@@ -348,7 +351,7 @@ func (a *App) openPaneShell(ctx context.Context, s *Session, p *pane, client *ss
 		return nil, nil, &stepError{"shell", err}
 	}
 	topts := spec.topts
-	conn := newPaneConn(termenc.Wrap(shell, spec.enc))
+	conn := newPaneConn(termcolor.Wrap(termenc.Wrap(shell, spec.enc), spec.cmdColor))
 	topts.Conn = conn
 	keys := keySequences(spec.bs, spec.del, func() *terminal.Terminal { return p.term })
 	topts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
@@ -409,12 +412,14 @@ func (a *App) terminalOptions(h *config.Host) terminal.Options {
 // terminal can change as it runs; the rest apply as sessions connect.
 func (a *App) applyTerminalSettings() {
 	look := a.loadAppearance()
+	cmdColor := a.termColorConfig()
 	for _, s := range a.everySession() {
 		for _, p := range s.panes.panes() {
 			if p.term != nil {
 				a.applyMouse(p.term)
 				a.applyAppearance(p.term, look)
 			}
+			p.conn.setColor(cmdColor)
 		}
 	}
 }

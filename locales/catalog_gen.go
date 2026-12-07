@@ -4094,6 +4094,46 @@ func (msgs Messages) ThemesSource() string {
 	return Catalog.Format(msgs.locale, "themesSource", nil)
 }
 
+// TermHighlightCommands says "Color commands and output separately"
+// in the language the app shows.
+func TermHighlightCommands() string { return In(i18n.Locale()).TermHighlightCommands() }
+
+// TermHighlightCommands says "Color commands and output separately"
+// in the language of msgs.
+func (msgs Messages) TermHighlightCommands() string {
+	return Catalog.Format(msgs.locale, "termHighlightCommands", nil)
+}
+
+// TermHighlightCommandsNote says "Use distinct colors for typed commands and plain command output in SSH sessions so responses are easier to spot and c…"
+// in the language the app shows.
+func TermHighlightCommandsNote() string { return In(i18n.Locale()).TermHighlightCommandsNote() }
+
+// TermHighlightCommandsNote says "Use distinct colors for typed commands and plain command output in SSH sessions so responses are easier to spot and c…"
+// in the language of msgs.
+func (msgs Messages) TermHighlightCommandsNote() string {
+	return Catalog.Format(msgs.locale, "termHighlightCommandsNote", nil)
+}
+
+// TermCommandColor says "Command color"
+// in the language the app shows.
+func TermCommandColor() string { return In(i18n.Locale()).TermCommandColor() }
+
+// TermCommandColor says "Command color"
+// in the language of msgs.
+func (msgs Messages) TermCommandColor() string {
+	return Catalog.Format(msgs.locale, "termCommandColor", nil)
+}
+
+// TermOutputColor says "Output color"
+// in the language the app shows.
+func TermOutputColor() string { return In(i18n.Locale()).TermOutputColor() }
+
+// TermOutputColor says "Output color"
+// in the language of msgs.
+func (msgs Messages) TermOutputColor() string {
+	return Catalog.Format(msgs.locale, "termOutputColor", nil)
+}
+
 // BackgroundImage says "Image"
 // in the language the app shows.
 func BackgroundImage() string { return In(i18n.Locale()).BackgroundImage() }

@@ -6,6 +6,8 @@ import (
 	"io"
 	"sync"
 
+	"finallyshell/internal/termcolor"
+
 	"github.com/egoist/mygo/plugins/terminal"
 )
 
@@ -14,12 +16,20 @@ import (
 // still waiting for installation, as when a tab closes while connecting.
 type paneConn struct {
 	io.ReadWriteCloser
+	color *termcolor.Conn
 	ready chan struct{}
 	once  sync.Once
 }
 
 func newPaneConn(conn io.ReadWriteCloser) *paneConn {
-	return &paneConn{ReadWriteCloser: conn, ready: make(chan struct{})}
+	color, _ := conn.(*termcolor.Conn)
+	return &paneConn{ReadWriteCloser: conn, color: color, ready: make(chan struct{})}
+}
+
+func (c *paneConn) setColor(cfg termcolor.Config) {
+	if c != nil && c.color != nil {
+		c.color.SetConfig(cfg)
+	}
 }
 
 func (c *paneConn) start() { c.once.Do(func() { close(c.ready) }) }

@@ -124,11 +124,16 @@ func (a *App) lookPreviewTheme(c *ui.Context, palette bool, th *terminal.Theme) 
 	if a.settings.TermNoLigatures {
 		features = []string{"calt=0", "liga=0"}
 	}
+	cmdFg, outFg := fg, fg
+	if a.settings.TermHighlightCommands {
+		cmdFg = ui.Hex(commandColorHex(a.settings))
+		outFg = ui.Hex(outputColorHex(a.settings))
+	}
 	lines := [][]ui.Span{
-		{{Text: "tester@web-1", Color: pal[10], Weight: bold}, {Text: ":", Color: fg}, {Text: "~/deploy", Color: pal[12], Weight: bold}, {Text: "$ ls --color", Color: fg}},
-		{{Text: "logs", Color: pal[4], Weight: bold}, {Text: "  ", Color: fg}, {Text: "deploy.sh", Color: pal[2], Weight: bold}, {Text: "  README.md  ", Color: fg}, {Text: "backup.tar.gz", Color: pal[1], Weight: bold}},
-		{{Text: "if (a != b && c >= d) => x -> y   ", Color: fg}, {Text: "0O 1lI", Color: pal[3]}},
-		{{Text: "WARN ", Color: pal[11], Weight: bold}, {Text: "disk 81% ", Color: fg}, {Text: "ERROR ", Color: pal[9], Weight: bold}, {Text: "中文 日本語 한국어", Color: pal[6]}},
+		{{Text: "tester@web-1", Color: pal[10], Weight: bold}, {Text: ":", Color: fg}, {Text: "~/deploy", Color: pal[12], Weight: bold}, {Text: "$ ", Color: fg}, {Text: "ls --color", Color: cmdFg}},
+		{{Text: "logs", Color: pal[4], Weight: bold}, {Text: "  ", Color: outFg}, {Text: "deploy.sh", Color: pal[2], Weight: bold}, {Text: "  README.md  ", Color: outFg}, {Text: "backup.tar.gz", Color: pal[1], Weight: bold}},
+		{{Text: "if (a != b && c >= d) => x -> y   ", Color: outFg}, {Text: "0O 1lI", Color: pal[3]}},
+		{{Text: "WARN ", Color: pal[11], Weight: bold}, {Text: "disk 81% ", Color: outFg}, {Text: "ERROR ", Color: pal[9], Weight: bold}, {Text: "中文 日本語 한국어", Color: pal[6]}},
 		{{Text: "tester@web-1", Color: pal[10], Weight: bold}, {Text: ":", Color: fg}, {Text: "~/deploy", Color: pal[12], Weight: bold}, {Text: "$ ", Color: fg}, {Text: "█", Color: orDefault(th.Cursor, fg)}},
 	}
 	ui.Text(c, locales.LookPreview()).Bold().Padding(6, 0, 0, 0)

@@ -202,6 +202,14 @@ type Settings struct {
 	// following the window: "" for DefaultTermLightTheme and DefaultTermTheme.
 	TermLightTheme string `json:"termLightTheme,omitempty"`
 	TermDarkTheme  string `json:"termDarkTheme,omitempty"`
+	// TermHighlightCommands colors typed commands and command output
+	// separately in SSH terminals so commands stand out from their output.
+	TermHighlightCommands bool `json:"termHighlightCommands,omitempty"`
+	// TermCommandColor and TermOutputColor are "#rrggbb" hex colors for
+	// typed commands and command output when TermHighlightCommands is on:
+	// "" for DefaultTermCommandColor and DefaultTermOutputColor.
+	TermCommandColor string `json:"termCommandColor,omitempty"`
+	TermOutputColor  string `json:"termOutputColor,omitempty"`
 	// TermBackground is the background image: the file name of the app's
 	// copy of it, in Dir(); "" for none.
 	TermBackground string `json:"termBackground,omitempty"`
@@ -406,6 +414,8 @@ const (
 	DefaultTermFontSize      = 13.5
 	DefaultTermTheme         = "Tomorrow Night"
 	DefaultTermLightTheme    = "Tomorrow"
+	DefaultTermCommandColor  = "#ffd166"
+	DefaultTermOutputColor   = "#a9b1d6"
 	DefaultBackgroundOpacity = 30
 )
 

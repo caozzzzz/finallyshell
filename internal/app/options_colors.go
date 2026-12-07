@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"finallyshell/internal/config"
+	"finallyshell/internal/termcolor"
 	"finallyshell/internal/widgets"
 	"finallyshell/locales"
 
@@ -98,12 +99,77 @@ func (a *App) colorsPage(c *ui.Context) {
 	if follow {
 		preview = a.termColorsFor(st.themeDark)
 	}
+	a.commandOutputColorsSection(c)
 	a.lookPreviewTheme(c, true, preview)
 	a.lookFooter(c, locales.ThemesSource(), func() {
 		a.settings.TermTheme, a.settings.TermLightTheme, a.settings.TermDarkTheme = "", "", ""
 		a.settings.TermFollowAppearance = false
+		a.settings.TermHighlightCommands = false
+		a.settings.TermCommandColor, a.settings.TermOutputColor = "", ""
+		st.cmdColorInput, st.outColorInput = "", ""
 		st.themeScrolled = false
-	}, !follow && a.settings.TermTheme == "" && a.settings.TermLightTheme == "" && a.settings.TermDarkTheme == "")
+	}, !follow && a.settings.TermTheme == "" && a.settings.TermLightTheme == "" && a.settings.TermDarkTheme == "" &&
+		!a.settings.TermHighlightCommands && a.settings.TermCommandColor == "" && a.settings.TermOutputColor == "")
+}
+
+var (
+	commandColorPresets = []string{"#ffd166", "#7dd3fc", "#4ade80", "#f472b6", "#fb923c", "#c084fc"}
+	outputColorPresets  = []string{"#a9b1d6", "#e2e8f0", "#cbd5e1", "#bbf7d0", "#fde68a", "#94a3b8"}
+)
+
+// commandOutputColorsSection lets the user enable distinct foreground colors
+// for typed commands and command output, with preset swatches and hex inputs.
+func (a *App) commandOutputColorsSection(c *ui.Context) {
+	st := &a.look
+	highlight := a.settings.TermHighlightCommands
+	if ui.Checkbox(c, &highlight, locales.TermHighlightCommands()).Changed() {
+		a.changeTerminalSettings(func() { a.settings.TermHighlightCommands = highlight })
+	}
+	if !highlight {
+		return
+	}
+	widgets.Muted(c, locales.TermHighlightCommandsNote()).FontSize(12)
+	a.colorPickerRow(c, "cmd-color", locales.TermCommandColor(), commandColorHex(a.settings), config.DefaultTermCommandColor, commandColorPresets, &st.cmdColorInput, func(hex string) {
+		a.changeTerminalSettings(func() {
+			a.settings.TermCommandColor = orZero(hex, config.DefaultTermCommandColor)
+		})
+	})
+	a.colorPickerRow(c, "out-color", locales.TermOutputColor(), outputColorHex(a.settings), config.DefaultTermOutputColor, outputColorPresets, &st.outColorInput, func(hex string) {
+		a.changeTerminalSettings(func() {
+			a.settings.TermOutputColor = orZero(hex, config.DefaultTermOutputColor)
+		})
+	})
+}
+
+func (a *App) colorPickerRow(c *ui.Context, key, label, active, def string, presets []string, inputBuf *string, onPick func(hex string)) {
+	if *inputBuf == "" {
+		*inputBuf = active
+	}
+	ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Width(96).SingleLine()
+		ui.Box(c).Size(18, 18).Radius(4).Background(ui.Hex(active)).Border(1, theme.Border)
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, hex := range presets {
+				borderW := float32(1)
+				borderCol := theme.Border
+				if hex == active {
+					borderW = 2
+					borderCol = theme.Accent
+				}
+				if ui.Box(c.Key(hex)).Size(18, 18).Radius(4).Background(ui.Hex(hex)).
+					Border(borderW, borderCol).Cursor(ui.CursorPointer).
+					Role(ui.RoleButton).Label(hex).Tooltip(hex).Clicked() {
+					*inputBuf = hex
+					onPick(hex)
+				}
+			}
+		})
+		if ui.TextInput(c, inputBuf).Width(92).Placeholder(def).Label(label).Changed() {
+			if norm := termcolor.NormalizeHex(*inputBuf); norm != "" && norm != active {
+				onPick(norm)
+			}
+		}
+	})
 }
 
 // themeRow is the row of the theme name in the list: its name, and its

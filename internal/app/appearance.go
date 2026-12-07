@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"finallyshell/internal/config"
+	"finallyshell/internal/termcolor"
 	"finallyshell/locales"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -49,6 +50,9 @@ type appearance struct {
 	themeScrolled  bool // the list scrolled to the theme chosen
 	themeDark      bool // the color page edits the dark appearance's scheme
 	themeTargetSet bool // the initial editing target took the window's appearance
+
+	cmdColorInput string // text field buffer for custom command hex color
+	outColorInput string // text field buffer for custom output hex color
 }
 
 // The errors of a background image, besides reading and copying it.
@@ -103,6 +107,35 @@ func themeNameFor(s config.Settings, dark bool) string {
 		return orDefault(s.TermDarkTheme, config.DefaultTermTheme)
 	}
 	return orDefault(s.TermLightTheme, config.DefaultTermLightTheme)
+}
+
+// commandColorHex returns the active "#rrggbb" command color from s.
+func commandColorHex(s config.Settings) string {
+	if c := termcolor.NormalizeHex(s.TermCommandColor); c != "" {
+		return c
+	}
+	return config.DefaultTermCommandColor
+}
+
+// outputColorHex returns the active "#rrggbb" output color from s.
+func outputColorHex(s config.Settings) string {
+	if c := termcolor.NormalizeHex(s.TermOutputColor); c != "" {
+		return c
+	}
+	return config.DefaultTermOutputColor
+}
+
+// termColorConfig builds the stream colorizer config from s.
+func termColorConfig(s config.Settings) termcolor.Config {
+	return termcolor.Config{
+		Enabled: s.TermHighlightCommands,
+		Command: commandColorHex(s),
+		Output:  outputColorHex(s),
+	}
+}
+
+func (a *App) termColorConfig() termcolor.Config {
+	return termColorConfig(a.settings)
 }
 
 // loadTheme rereads the chosen file when the choice changes, also
