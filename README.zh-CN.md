@@ -6,6 +6,10 @@
   基于 <a href="https://github.com/TooonyChen/finallyshell">TooonyChen/finallyshell</a> 的定制版本，专注于在 SSH 终端中通过独立配色清晰区分<strong>输入的命令</strong>与<strong>命令响应输出</strong>，方便快速定位与复制输出内容。
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/command-output-colors.jpg" alt="命令与输出独立配色效果预览">
+</p>
+
 ## 本版本特色
 
 - **命令与输出独立自定义配色**

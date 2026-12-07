@@ -10,6 +10,10 @@
   <b>简体中文</b> · <a href="README.zh-CN.md">中文说明</a> · 基于 Go + MyGo + libghostty-vt
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/command-output-colors.jpg" alt="命令与输出独立配色效果预览">
+</p>
+
 ## 本版本特色
 
 - **命令与输出独立自定义配色**
