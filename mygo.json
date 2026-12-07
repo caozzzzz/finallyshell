@@ -2,11 +2,11 @@
   "name": "Finallyshell",
   "identifier": "dev.finallyshell.app",
   "icon": "resources/icon.png",
-  "version": "0.2.0",
+  "version": "0.5.0-c01",
   "out": "build",
   "i18n": { "dir": "locales", "source": "en" },
   "updates": {
-    "publicKey": "fwcqse2POLiSdWytl0BHeURrztxcDObwmos+4IlTqHQ=",
-    "github": "TooonyChen/finallyshell"
+    "publicKey": "Ch2mkIrz34v7QyMPgbeMqgXsjTxRC5grenLK4LHHj1o=",
+    "github": "caozzzzz/finallyshell"
   }
 }
