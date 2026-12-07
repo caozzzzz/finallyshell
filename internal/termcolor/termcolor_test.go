@@ -183,3 +183,76 @@ func TestResizeForwarded(t *testing.T) {
 		t.Fatalf("Resize got %dx%d, want 120x40", rw.cols, rw.rows)
 	}
 }
+
+func TestMultilineBracketedPasteAndBackslashContinuation(t *testing.T) {
+	rw := &stubRW{
+		chunks: [][]byte{
+			[]byte("root@instance-20250402-1808:~# "),
+			[]byte("echo \"=== mem ===\" && free -h && \\\r\n\r\necho -e \"disk\" && df -h / && \\\r\n\r\necho \"docker\" && docker stats\r\n=== mem ===\r\nMem: 5.8Gi\r\n"),
+		},
+	}
+	c := Wrap(rw, Config{Enabled: true, Command: "#f472b6", Output: "#e2e8f0"})
+
+	// Simulate user pasting a 5-line command in bracketed paste mode, then pressing Enter.
+	pasted := "\x1b[200~echo \"=== mem ===\" && free -h && \\\n\necho -e \"disk\" && df -h / && \\\n\necho \"docker\" && docker stats\x1b[201~"
+	if _, err := c.Write([]byte(pasted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readAll(t, c)
+	cmdSGR := "\x1b[38;2;244;114;182m"
+	outSGR := "\x1b[38;2;226;232;240m"
+
+	if !strings.Contains(got, "# "+cmdSGR+"echo \"=== mem ===\"") {
+		t.Errorf("line 1 of pasted command not colored: %q", got)
+	}
+	if !strings.Contains(got, cmdSGR+"echo -e \"disk\"") {
+		t.Errorf("line 2 of pasted command not colored: %q", got)
+	}
+	if !strings.Contains(got, cmdSGR+"echo \"docker\"") {
+		t.Errorf("line 3 of pasted command not colored: %q", got)
+	}
+	if !strings.Contains(got, "docker stats\r\n"+outSGR+"=== mem ===") {
+		t.Errorf("output after pasted command not switched to output color: %q", got)
+	}
+}
+
+func TestInlinePromptWithCommandInSameChunk(t *testing.T) {
+	rw := &stubRW{
+		chunks: [][]byte{
+			[]byte("root@instance-20250402-1808:~# echo hello\r\nhello\r\n"),
+		},
+	}
+	c := Wrap(rw, Config{Enabled: true, Command: "#f472b6", Output: "#e2e8f0"})
+	got := readAll(t, c)
+
+	cmdSGR := "\x1b[38;2;244;114;182m"
+	outSGR := "\x1b[38;2;226;232;240m"
+
+	if !strings.Contains(got, "# "+cmdSGR+"echo hello\r\n"+outSGR+"hello\r\n") {
+		t.Errorf("inline prompt+command not colored properly: %q", got)
+	}
+}
+
+func TestManualBackslashContinuation(t *testing.T) {
+	rw := &stubRW{
+		chunks: [][]byte{
+			[]byte("user@host:~$ "),
+			[]byte("echo a && \\\r\n"),
+			[]byte("> echo b\r\n"),
+			[]byte("a\r\nb\r\n"),
+		},
+	}
+	c := Wrap(rw, Config{Enabled: true, Command: "#ffd166", Output: "#a9b1d6"})
+	got := readAll(t, c)
+
+	cmdSGR := "\x1b[38;2;255;209;102m"
+	outSGR := "\x1b[38;2;169;177;214m"
+
+	if !strings.Contains(got, "echo a && \\\r\n"+cmdSGR+"> echo b\r\n"+outSGR+"a\r\n") {
+		t.Errorf("backslash continuation not kept in command color: %q", got)
+	}
+}

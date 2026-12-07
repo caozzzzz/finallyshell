@@ -4,8 +4,9 @@
 //
 // When the remote shell emits OSC 133 semantic prompt markers (133;A/B/C/D),
 // transitions follow those markers exactly. Otherwise, a lightweight heuristic
-// detects shell prompts at the end of a read chunk and switches to output
-// coloring when a newline ends the command line.
+// detects shell prompts and tracks multi-line pastes and backslash
+// continuations so multi-line commands stay in the command color until
+// execution starts.
 package termcolor
 
 import (
@@ -93,21 +94,25 @@ type resizer interface{ Resize(int, int) error }
 type Conn struct {
 	rw io.ReadWriteCloser
 
-	mu        sync.Mutex
-	cfg       Config
-	cmdSGR    string
-	outSGR    string
-	needReset bool // emit sgrResetFg on next Read after disabling
+	mu               sync.Mutex
+	cfg              Config
+	cmdSGR           string
+	outSGR           string
+	needReset        bool // emit sgrResetFg on next Read after disabling
+	inBracketPaste   bool // Write is currently inside ESC[200~ ... ESC[201~
+	cmdNewlines      int  // newlines echoed as part of a pasted multi-line command
+	lastWriteWasCR   bool // tracks \r\n split across Write calls
 
 	// Read-goroutine-only state.
-	readBuf   []byte
-	outBuf    []byte
-	mode      mode
-	altScreen bool
-	hasOSC133 bool
-	esc       escState
-	escBuf    []byte
-	lineBuf   []byte
+	readBuf      []byte
+	outBuf       []byte
+	mode         mode
+	altScreen    bool
+	hasOSC133    bool
+	esc          escState
+	escBuf       []byte
+	lineBuf      []byte
+	lineEndedBS  bool // true if lineBuf before \r ended with '\'
 }
 
 // Wrap wraps rw with a Conn using cfg.
@@ -145,8 +150,114 @@ func (c *Conn) snapshot() (enabled bool, cmdSGR, outSGR string, needReset bool) 
 	return
 }
 
-func (c *Conn) Write(p []byte) (int, error) { return c.rw.Write(p) }
-func (c *Conn) Close() error                { return c.rw.Close() }
+func (c *Conn) consumeCmdNewline() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmdNewlines > 0 {
+		c.cmdNewlines--
+		return true
+	}
+	return false
+}
+
+func (c *Conn) resetCmdNewlines() {
+	c.mu.Lock()
+	c.cmdNewlines = 0
+	c.inBracketPaste = false
+	c.mu.Unlock()
+}
+
+var (
+	bracketPasteStart = []byte("\x1b[200~")
+	bracketPasteEnd   = []byte("\x1b[201~")
+)
+
+// Write forwards user input to the underlying connection and tracks multi-line
+// pastes (both bracketed and raw) so their internal newlines stay colored as
+// command input rather than switching prematurely to output color.
+func (c *Conn) Write(p []byte) (int, error) {
+	c.observeWrite(p)
+	return c.rw.Write(p)
+}
+
+func (c *Conn) observeWrite(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if bytes.IndexByte(p, 0x03) >= 0 { // Ctrl+C cancels any pending command paste
+		c.cmdNewlines = 0
+		c.inBracketPaste = false
+		c.lastWriteWasCR = false
+		return
+	}
+
+	// Count logical line breaks (\r, \n, or \r\n counted as one).
+	countBreaks := func(b []byte) (breaks int, endsWithBreak bool) {
+		prevCR := c.lastWriteWasCR
+		for _, ch := range b {
+			switch ch {
+			case '\r':
+				breaks++
+				prevCR = true
+				endsWithBreak = true
+			case '\n':
+				if !prevCR {
+					breaks++
+				}
+				prevCR = false
+				endsWithBreak = true
+			default:
+				prevCR = false
+				endsWithBreak = false
+			}
+		}
+		c.lastWriteWasCR = prevCR
+		return breaks, endsWithBreak
+	}
+
+	if bytes.Contains(p, bracketPasteStart) || c.inBracketPaste {
+		// Strip bracketed paste markers when counting internal line breaks.
+		clean := p
+		if idx := bytes.Index(clean, bracketPasteStart); idx >= 0 {
+			c.inBracketPaste = true
+			clean = clean[idx+len(bracketPasteStart):]
+		}
+		ended := false
+		if idx := bytes.Index(clean, bracketPasteEnd); idx >= 0 {
+			ended = true
+			clean = clean[:idx]
+		}
+		breaks, _ := countBreaks(clean)
+		// Inside a bracketed paste, every newline is echoed as command input;
+		// the shell only executes after the user presses Enter outside the paste.
+		c.cmdNewlines += breaks
+		if ended {
+			c.inBracketPaste = false
+		}
+		return
+	}
+
+	// Non-bracketed multi-line paste: a single Write carrying multiple lines.
+	if len(p) > 2 {
+		breaks, endsWithBreak := countBreaks(p)
+		if breaks > 0 {
+			internal := breaks
+			if endsWithBreak {
+				internal-- // final newline executes the command
+			}
+			if internal > 0 {
+				c.cmdNewlines += internal
+			}
+		}
+	} else {
+		_, _ = countBreaks(p)
+	}
+}
+
+func (c *Conn) Close() error { return c.rw.Close() }
 
 // Resize forwards terminal size changes when the underlying connection supports them.
 func (c *Conn) Resize(cols, rows int) error {
@@ -206,23 +317,44 @@ func (c *Conn) process(chunk []byte) {
 			}
 			switch b {
 			case '\n':
+				continues := c.lineEndedBS || endsWithBackslash(c.lineBuf)
 				c.lineBuf = c.lineBuf[:0]
+				c.lineEndedBS = false
 				if c.mode == modeCommand {
-					c.mode = modeOutput
-					if enabled && outSGR != "" {
-						c.outBuf = append(c.outBuf, outSGR...)
+					consumed := c.consumeCmdNewline()
+					if continues || consumed {
+						// Stay in command mode for continuation / pasted lines.
+						if enabled && cmdSGR != "" {
+							c.outBuf = append(c.outBuf, cmdSGR...)
+						}
+					} else {
+						c.mode = modeOutput
+						if enabled && outSGR != "" {
+							c.outBuf = append(c.outBuf, outSGR...)
+						}
 					}
 				}
 			case '\r':
+				c.lineEndedBS = endsWithBackslash(c.lineBuf)
 				c.lineBuf = c.lineBuf[:0]
 			case '\b', 0x7f:
+				c.lineEndedBS = false
 				if len(c.lineBuf) > 0 {
 					_, size := utf8.DecodeLastRune(c.lineBuf)
 					c.lineBuf = c.lineBuf[:len(c.lineBuf)-size]
 				}
 			default:
+				c.lineEndedBS = false
 				if b >= 0x20 && len(c.lineBuf) < 200 {
 					c.lineBuf = append(c.lineBuf, b)
+					// Detect a strong shell prompt even when command text follows
+					// in the same Read chunk (e.g. readline redraw or paste).
+					if b == ' ' && c.mode != modeCommand && looksLikeStrongPrompt(c.lineBuf) {
+						c.mode = modeCommand
+						if enabled && cmdSGR != "" {
+							c.outBuf = append(c.outBuf, cmdSGR...)
+						}
+					}
 				}
 			}
 
@@ -295,6 +427,8 @@ func (c *Conn) handleCSI(seq []byte, enabled bool, activeSGR func() string) {
 		if isAltScreenParam(params) {
 			c.altScreen = true
 			c.lineBuf = c.lineBuf[:0]
+			c.lineEndedBS = false
+			c.resetCmdNewlines()
 			if enabled {
 				c.outBuf = append(c.outBuf, sgrResetFg...)
 			}
@@ -304,6 +438,7 @@ func (c *Conn) handleCSI(seq []byte, enabled bool, activeSGR func() string) {
 			c.altScreen = false
 			c.mode = modeNeutral
 			c.lineBuf = c.lineBuf[:0]
+			c.lineEndedBS = false
 		}
 	case 'm':
 		if !c.altScreen && enabled && sgrResetsForeground(params) {
@@ -327,24 +462,29 @@ func (c *Conn) handleOSC(osc []byte, enabled bool, cmdSGR, outSGR string) {
 	case 'A': // prompt start
 		c.mode = modePrompt
 		c.lineBuf = c.lineBuf[:0]
+		c.lineEndedBS = false
 		if !c.altScreen && enabled {
 			c.outBuf = append(c.outBuf, sgrResetFg...)
 		}
 	case 'B': // command input start
 		c.mode = modeCommand
 		c.lineBuf = c.lineBuf[:0]
+		c.lineEndedBS = false
 		if !c.altScreen && enabled && cmdSGR != "" {
 			c.outBuf = append(c.outBuf, cmdSGR...)
 		}
 	case 'C': // command output start
 		c.mode = modeOutput
 		c.lineBuf = c.lineBuf[:0]
+		c.lineEndedBS = false
+		c.resetCmdNewlines()
 		if !c.altScreen && enabled && outSGR != "" {
 			c.outBuf = append(c.outBuf, outSGR...)
 		}
 	case 'D': // command finished
 		c.mode = modeNeutral
 		c.lineBuf = c.lineBuf[:0]
+		c.lineEndedBS = false
 		if !c.altScreen && enabled {
 			c.outBuf = append(c.outBuf, sgrResetFg...)
 		}
@@ -411,6 +551,36 @@ func sgrResetsForeground(params string) bool {
 	return reset
 }
 
+func endsWithBackslash(line []byte) bool {
+	trimmed := bytes.TrimRight(line, " \t")
+	return len(trimmed) > 0 && trimmed[len(trimmed)-1] == '\\'
+}
+
+// looksLikeStrongPrompt matches unambiguous shell prompts mid-chunk (such as
+// "root@host:~# " or "[user@host dir]$ ") so a prompt redrawn together with
+// pasted command text still colors the command.
+func looksLikeStrongPrompt(line []byte) bool {
+	if len(line) < 4 || len(line) > 120 {
+		return false
+	}
+	s := string(line)
+	for _, suffix := range []string{"❯ ", "➜ "} {
+		if strings.HasSuffix(s, suffix) {
+			return true
+		}
+	}
+	if !strings.HasSuffix(s, "$ ") && !strings.HasSuffix(s, "# ") {
+		return false
+	}
+	at := strings.IndexByte(s, '@')
+	if at <= 0 {
+		return false
+	}
+	// User name before '@' (optionally preceded by '[' or '(') has no spaces.
+	prefix := s[:at]
+	return !strings.ContainsAny(prefix, " \t")
+}
+
 // looksLikePrompt reports whether line looks like a shell prompt waiting at the
 // end of a read chunk for user command input.
 func looksLikePrompt(line []byte) bool {
@@ -423,8 +593,8 @@ func looksLikePrompt(line []byte) bool {
 			return true
 		}
 	}
-	// PowerShell / Windows cmd prompts such as "PS C:\Users\me> " or "C:\> ".
-	if strings.HasSuffix(s, "> ") && (strings.HasPrefix(s, "PS ") || strings.Contains(s, ":\\")) {
+	// Continuation prompt (PS2) "> " on its own, or PowerShell / cmd prompts.
+	if s == "> " || (strings.HasSuffix(s, "> ") && (strings.HasPrefix(s, "PS ") || strings.Contains(s, ":\\"))) {
 		return true
 	}
 	return false
