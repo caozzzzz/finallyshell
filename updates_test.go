@@ -25,7 +25,7 @@ func TestUpdatesConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := cfg.Updates
-	if u.PublicKey != "fwcqse2POLiSdWytl0BHeURrztxcDObwmos+4IlTqHQ=" || u.GitHub != "TooonyChen/finallyshell" {
+	if u.PublicKey != "Ch2mkIrz34v7QyMPgbeMqgXsjTxRC5grenLK4LHHj1o=" || u.GitHub != "caozzzzz/finallyshell" {
 		t.Errorf("updates %+v", u)
 	}
 	if u.PrivateKey != "" {
