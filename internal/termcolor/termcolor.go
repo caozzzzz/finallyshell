@@ -94,25 +94,25 @@ type resizer interface{ Resize(int, int) error }
 type Conn struct {
 	rw io.ReadWriteCloser
 
-	mu               sync.Mutex
-	cfg              Config
-	cmdSGR           string
-	outSGR           string
-	needReset        bool // emit sgrResetFg on next Read after disabling
-	inBracketPaste   bool // Write is currently inside ESC[200~ ... ESC[201~
-	cmdNewlines      int  // newlines echoed as part of a pasted multi-line command
-	lastWriteWasCR   bool // tracks \r\n split across Write calls
+	mu             sync.Mutex
+	cfg            Config
+	cmdSGR         string
+	outSGR         string
+	needReset      bool // emit sgrResetFg on next Read after disabling
+	inBracketPaste bool // Write is currently inside ESC[200~ ... ESC[201~
+	cmdNewlines    int  // newlines echoed as part of a pasted multi-line command
+	lastWriteWasCR bool // tracks \r\n split across Write calls
 
 	// Read-goroutine-only state.
-	readBuf      []byte
-	outBuf       []byte
-	mode         mode
-	altScreen    bool
-	hasOSC133    bool
-	esc          escState
-	escBuf       []byte
-	lineBuf      []byte
-	lineEndedBS  bool // true if lineBuf before \r ended with '\'
+	readBuf     []byte
+	outBuf      []byte
+	mode        mode
+	altScreen   bool
+	hasOSC133   bool
+	esc         escState
+	escBuf      []byte
+	lineBuf     []byte
+	lineEndedBS bool // true if lineBuf before \r ended with '\'
 }
 
 // Wrap wraps rw with a Conn using cfg.
